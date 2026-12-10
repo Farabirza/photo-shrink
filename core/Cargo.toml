@@ -1,0 +1,13 @@
+[package]
+name = "photo_shrink_core"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+fast_image_resize = { version = "6.2.0", features = ["image"] }
+image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp", "bmp", "tiff", "avif", "rayon", "nasm"] }
+img-parts = "0.4.2"
+mozjpeg = "0.10.13"
+rayon = "1.12.0"
+walkdir = "3.1.0"
+webp = "0.3.1"
