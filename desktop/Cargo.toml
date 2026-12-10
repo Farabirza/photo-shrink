@@ -7,3 +7,6 @@ edition = "2024"
 eframe = "0.38.0"
 photo_shrink_core = { version = "0.1.0", path = "../core" }
 rfd = "0.18.0"
+
+[build-dependencies]
+winresource = "0.1"
