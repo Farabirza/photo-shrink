@@ -1,5 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod dupes_ui;
+
 use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
@@ -22,8 +24,8 @@ fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("Photo Shrink")
-            .with_inner_size([980.0, 640.0])
-            .with_min_inner_size([820.0, 560.0])
+            .with_inner_size([1100.0, 720.0])
+            .with_min_inner_size([860.0, 560.0])
             .with_icon(
                 eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png"))
                     .expect("bundled icon is a valid PNG"),
@@ -33,7 +35,15 @@ fn main() -> eframe::Result {
     eframe::run_native("Photo Shrink", options, Box::new(|cc| Ok(Box::new(App::new(cc)))))
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    Shrink,
+    Dupes,
+}
+
 struct App {
+    mode: Mode,
+    dupes: dupes_ui::Dupes,
     source: Option<PathBuf>,
     recursive: bool,
     inputs: [bool; 5],
@@ -85,11 +95,14 @@ impl App {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
         setup_style(&cc.egui_ctx);
         let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4);
-        // `photo-shrink <folder> [--start]`: preselect a folder, optionally start
-        // right away with the safe defaults (new folder, nothing overwritten).
+        // `photo-shrink <folder> [--dupes] [--start]`: preselect a folder (and mode),
+        // optionally start right away with the safe defaults (new folder,
+        // nothing overwritten; duplicate scans never remove without confirming).
         let source = std::env::args_os().nth(1).map(PathBuf::from).filter(|p| p.is_dir());
         let autostart = source.is_some() && std::env::args().any(|a| a == "--start");
         let mut app = Self {
+            mode: Mode::Shrink,
+            dupes: Default::default(),
             source,
             recursive: true,
             inputs: [true, true, false, false, false],
@@ -107,14 +120,27 @@ impl App {
             error: None,
             estimate: None,
         };
+        if std::env::args().any(|a| a == "--dupes") {
+            app.mode = Mode::Dupes;
+        }
         if autostart {
-            app.start(false);
+            match app.mode {
+                Mode::Shrink => app.start(false),
+                Mode::Dupes => app.dupes.start_scan(app.source.as_ref(), app.recursive, app.threads),
+            }
         }
         app
     }
 
     fn running(&self) -> bool {
-        self.run.as_ref().is_some_and(|r| r.finished.is_none())
+        self.run.as_ref().is_some_and(|r| r.finished.is_none()) || self.dupes.busy()
+    }
+
+    fn set_source(&mut self, p: PathBuf) {
+        self.source = Some(p);
+        self.custom_out = None;
+        self.estimate = None;
+        self.dupes.clear();
     }
 
     fn out_dir(&self) -> Option<PathBuf> {
@@ -268,12 +294,11 @@ impl App {
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.pump_events();
+        self.dupes.pump();
         if !self.running() {
             let dropped = ui.ctx().input(|i| i.raw.dropped_files.iter().find_map(|f| Some(f.path().to_path_buf()).filter(|p| p.is_dir())));
             if let Some(p) = dropped {
-                self.source = Some(p);
-                self.custom_out = None;
-                self.estimate = None;
+                self.set_source(p);
             }
         }
         if self.running() {
@@ -289,11 +314,17 @@ impl eframe::App for App {
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(Color32::from_rgb(18, 19, 23)).inner_margin(24.0))
             .show(ui, |ui| {
-                egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| self.progress_ui(ui));
+                egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| match self.mode {
+                    Mode::Shrink => self.progress_ui(ui),
+                    Mode::Dupes => self.dupes.main_ui(ui, self.source.as_ref(), self.recursive, self.threads),
+                });
             });
 
         if self.confirm_replace {
             self.confirm_ui(ui.ctx());
+        }
+        if self.dupes.confirm {
+            self.dupes.confirm_ui(ui.ctx(), self.source.as_ref());
         }
     }
 }
@@ -304,10 +335,11 @@ impl App {
             ui.label(RichText::new("◧").size(22.0).color(ACCENT));
             ui.label(RichText::new("Photo Shrink").size(20.0).strong());
         });
-        ui.add_space(14.0);
+        ui.add_space(10.0);
 
         let enabled = !self.running();
         ui.add_enabled_ui(enabled, |ui| {
+            segmented(ui, &mut self.mode, &[(Mode::Shrink, "Shrink photos"), (Mode::Dupes, "Find duplicates")]);
             egui::ScrollArea::vertical().auto_shrink([false, true]).show(ui, |ui| {
                 section(ui, "Source folder");
                 ui.horizontal(|ui| {
@@ -316,13 +348,17 @@ impl App {
                     path_label(ui, w, 30.0, RichText::new(text).monospace().size(12.5));
                     if ui.add_sized([72.0, 30.0], egui::Button::new("Browse")).clicked() {
                         if let Some(p) = rfd::FileDialog::new().pick_folder() {
-                            self.source = Some(p);
-                            self.custom_out = None;
-                            self.estimate = None;
+                            self.set_source(p);
                         }
                     }
                 });
                 ui.checkbox(&mut self.recursive, "Include subfolders");
+
+                if self.mode == Mode::Dupes {
+                    self.dupes.settings_ui(ui);
+                    self.threads_ui(ui);
+                    return;
+                }
 
                 section(ui, "Convert these formats");
                 ui.horizontal_wrapped(|ui| {
@@ -373,12 +409,16 @@ impl App {
                     });
                 }
 
-                section(ui, "Files at once");
-                ui.spacing_mut().slider_width = ui.available_width() - 60.0;
-                ui.add(egui::Slider::new(&mut self.threads, 1..=self.max_threads));
-                hint(ui, "Lower this if the drive is slow or the PC gets sluggish.", MUTED);
+                self.threads_ui(ui);
             });
         });
+    }
+
+    fn threads_ui(&mut self, ui: &mut egui::Ui) {
+        section(ui, "Files at once");
+        ui.spacing_mut().slider_width = ui.available_width() - 60.0;
+        ui.add(egui::Slider::new(&mut self.threads, 1..=self.max_threads));
+        hint(ui, "Lower this if the drive is slow or the PC gets sluggish.", MUTED);
     }
 
     fn progress_ui(&mut self, ui: &mut egui::Ui) {

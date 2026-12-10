@@ -9,5 +9,6 @@ image = { version = "0.25.10", default-features = false, features = ["jpeg", "pn
 img-parts = "0.4.2"
 mozjpeg = "0.10.13"
 rayon = "1.12.0"
+trash = "5.4.0"
 walkdir = "3.1.0"
 webp = "0.3.1"

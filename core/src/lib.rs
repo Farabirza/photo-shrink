@@ -1,6 +1,7 @@
 //! Bulk photo conversion engine. UI-agnostic: progress is reported through a channel.
 
 mod convert;
+pub mod dupes;
 
 use std::collections::HashSet;
 use std::fs::{self, File, OpenOptions};
@@ -445,6 +446,8 @@ fn plan(s: &Settings) -> Result<Vec<Job>, String> {
         }
     }
     let out_key = out_root.as_deref().map(key);
+    // Files set aside by the duplicate finder aren't part of the collection.
+    let dupes_key = key(&s.source.join(dupes::DUPES_DIR));
 
     let done: HashSet<String> = if s.mode == OutputMode::Replace {
         File::open(s.source.join(DONE_LOG))
@@ -468,7 +471,7 @@ fn plan(s: &Settings) -> Result<Vec<Job>, String> {
                 continue;
             }
         }
-        if !entry.file_type().is_file() {
+        if !entry.file_type().is_file() || key(path).starts_with(&dupes_key) {
             continue;
         }
         let Some(ext) = path.extension().and_then(|e| e.to_str()) else { continue };

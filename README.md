@@ -21,6 +21,15 @@ Written in Rust with [egui](https://github.com/emilk/egui). The conversion engin
 - **Dry run**: converts a sample in memory, writes nothing, and estimates the total space you'll save
 - **Progress**: overall progress, one bar per file being processed, space saved, time left, pause and cancel
 
+### Find duplicates
+
+A second mode finds copies of the same photo across a folder and its subfolders, including copies that aren't byte-identical (re-saved, re-compressed, resized, sent through chat apps, or converted to another format).
+
+- Each image gets a 256-bit visual fingerprint, and matches are confirmed with a finer 64×64 comparison, so near-identical designs (the same poster with a different date) aren't grouped
+- Four strictness levels: Exact (identical bytes only), Strict (recommended), Normal and Loose
+- Groups are shown side by side with previews, resolution, size, date and path. The suggested copy to keep has the most pixels, then the biggest file, then the oldest date; click any photo to switch it between Keep and Remove. Every group always keeps at least one copy
+- Extras go to the **Recycle Bin**, or are moved into a `Duplicates (photo-shrink)` folder inside the scanned folder (for drives without a Recycle Bin). Nothing is permanently deleted
+
 ## Building
 
 Requirements:
@@ -44,15 +53,16 @@ From the command line:
 ```powershell
 photo-shrink.exe "E:\Photos"            # preselect a folder
 photo-shrink.exe "E:\Photos" --start    # start right away (new folder, nothing overwritten)
+photo-shrink.exe "E:\Photos" --dupes --start   # scan for duplicates (nothing is removed until you confirm)
 ```
 
 ## Project layout
 
 | Path | What it is |
 |---|---|
-| `core/` | Conversion engine: scanning, decode, resize, encode, metadata, verification |
+| `core/` | Conversion engine: scanning, decode, resize, encode, metadata, verification; `dupes.rs` is the duplicate finder |
 | `desktop/` | egui desktop app |
-| `core/examples/` | `make_samples` (generates test images) and `smoke` (headless test runner) |
+| `core/examples/` | `make_samples` (generates test images), `smoke` (headless conversion runner) and `dupes` (headless duplicate scan) |
 
 ## Known limitations
 
